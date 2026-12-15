@@ -1,0 +1,52 @@
+{
+    auto_https off
+    order coraza_waf first
+    admin off
+}
+
+:8080 {
+    coraza_waf {
+        load_owasp_crs
+
+        directives `
+            # Base Coraza and OWASP CRS v4 recommended settings
+            Include @coraza.conf-recommended
+            Include @crs-setup.conf.example
+
+            # Engine mode & body inspection limits
+            SecRuleEngine {$WAF_RULE_ENGINE:On}
+            SecRequestBodyAccess On
+            SecResponseBodyAccess On
+            SecRequestBodyLimit 13107200
+            SecRequestBodyNoFilesLimit 131072
+
+            # CRS v4 Paranoia Level & Anomaly Threshold overrides (unique ID 900901)
+            SecAction "id:900901,phase:1,pass,t:none,nolog,tag:'OWASP_CRS',setvar:tx.blocking_paranoia_level={$PARANOIA_LEVEL:1},setvar:tx.detection_paranoia_level={$PARANOIA_LEVEL:1},setvar:tx.inbound_anomaly_score_threshold={$ANOMALY_INBOUND:5},setvar:tx.outbound_anomaly_score_threshold={$ANOMALY_OUTBOUND:4}"
+
+            # Structured JSON Audit Logging for Real-Time Dashboard
+            SecAuditEngine RelevantOnly
+            SecAuditLogRelevantStatus "^(?:5|4(?!04))"
+            SecAuditLog /var/log/waf/coraza/audit.log
+            SecAuditLogFormat JSON
+            SecAuditLogType Serial
+            SecAuditLogParts ABCFHZ
+
+            # Pre-CRS False-Positive Tuning & Exclusions
+            Include /etc/caddy/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
+
+            # Embedded OWASP Core Rule Set v4
+            Include @owasp_crs/*.conf
+
+            # Custom Defense-in-Depth Rules for DVWA (SQLi, XSS, LFI, Command Injection)
+            Include /etc/caddy/rules/REQUEST-948-CUSTOM-DVWA-RULES.conf
+
+            # Post-CRS Exclusions
+            Include /etc/caddy/rules/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf
+        `
+    }
+
+    reverse_proxy {$DVWA_BACKEND:http://dvwa:80} {
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+}

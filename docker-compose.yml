@@ -1,0 +1,119 @@
+services:
+  init-logs:
+    image: alpine:3.20
+    container_name: waf-init-logs
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /logs/modsec /logs/coraza /reports &&
+        touch /logs/modsec/audit.log /logs/coraza/audit.log &&
+        chmod -R 0777 /logs /reports
+    volumes:
+      - ./logs:/logs
+      - ./reports:/reports
+    restart: "no"
+
+  dvwa:
+    image: vulnerables/web-dvwa:latest
+    container_name: dvwa-app
+    ports:
+      - "${DVWA_DIRECT_PORT:-8081}:80"
+    networks:
+      - waf-net
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - exit(@file_get_contents('http://127.0.0.1/login.php') === false ? 1 : 0);
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+    restart: unless-stopped
+
+  modsec-waf:
+    image: ${MODSEC_IMAGE:-owasp/modsecurity-crs:nginx-alpine}
+    container_name: waf-modsecurity
+    depends_on:
+      dvwa:
+        condition: service_healthy
+      init-logs:
+        condition: service_completed_successfully
+    ports:
+      - "${MODSEC_PORT:-8080}:8080"
+    environment:
+      BACKEND: http://dvwa:80
+      PORT: "8080"
+      SERVERNAME: localhost
+      MODSEC_RULE_ENGINE: ${WAF_RULE_ENGINE:-On}
+      BLOCKING_PARANOIA: ${PARANOIA_LEVEL:-1}
+      DETECTION_PARANOIA: ${PARANOIA_LEVEL:-1}
+      ANOMALY_INBOUND: ${ANOMALY_INBOUND:-5}
+      ANOMALY_OUTBOUND: ${ANOMALY_OUTBOUND:-4}
+      MODSEC_REQ_BODY_ACCESS: "On"
+      MODSEC_RESP_BODY_ACCESS: "On"
+      MODSEC_AUDIT_ENGINE: RelevantOnly
+      MODSEC_AUDIT_LOG_FORMAT: JSON
+      MODSEC_AUDIT_LOG_TYPE: Serial
+      MODSEC_AUDIT_LOG: /var/log/waf/modsec/audit.log
+      MODSEC_AUDIT_LOG_PARTS: ABCFHZ
+    volumes:
+      - ./logs:/var/log/waf
+      - ./waf/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:/etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:ro
+      - ./waf/rules/REQUEST-948-CUSTOM-DVWA-RULES.conf:/etc/modsecurity.d/owasp-crs/rules/REQUEST-948-CUSTOM-DVWA-RULES.conf:ro
+      - ./waf/rules/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf:/etc/modsecurity.d/owasp-crs/rules/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf:ro
+    networks:
+      - waf-net
+    restart: unless-stopped
+
+  coraza-waf:
+    build:
+      context: ./waf/coraza
+    container_name: waf-coraza
+    depends_on:
+      dvwa:
+        condition: service_healthy
+      init-logs:
+        condition: service_completed_successfully
+    ports:
+      - "${CORAZA_PORT:-8082}:8080"
+    environment:
+      WAF_RULE_ENGINE: ${WAF_RULE_ENGINE:-On}
+      PARANOIA_LEVEL: ${PARANOIA_LEVEL:-1}
+      ANOMALY_INBOUND: ${ANOMALY_INBOUND:-5}
+      ANOMALY_OUTBOUND: ${ANOMALY_OUTBOUND:-4}
+      DVWA_BACKEND: http://dvwa:80
+    volumes:
+      - ./waf/coraza/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./waf/rules:/etc/caddy/rules:ro
+      - ./logs:/var/log/waf
+    networks:
+      - waf-net
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: ./dashboard
+    container_name: waf-dashboard
+    depends_on:
+      init-logs:
+        condition: service_completed_successfully
+    ports:
+      - "${DASHBOARD_PORT:-8085}:8085"
+    environment:
+      WAF_LOG_DIR: /var/log/waf
+      WAF_REPORTS_DIR: /app/reports
+      DASHBOARD_HOST: 0.0.0.0
+      DASHBOARD_PORT: "8085"
+    volumes:
+      - ./logs:/var/log/waf:ro
+      - ./reports:/app/reports:ro
+    networks:
+      - waf-net
+    restart: unless-stopped
+
+networks:
+  waf-net:
+    driver: bridge

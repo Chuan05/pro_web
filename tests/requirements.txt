@@ -1,0 +1,3 @@
+# All runtime scripts (dashboard + benchmark runner) use Python 3 standard library only!
+# Optional: pytest if you prefer running tests via pytest instead of `python -m unittest`.
+pytest>=8.0.0

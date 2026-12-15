@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WAF SOC Monitor — ModSecurity / Coraza + OWASP CRS</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">WAF</div>
+        <div>
+          <h1>WAF Monitoring &amp; Telemetry</h1>
+          <p class="subtitle">ModSecurity v3 &amp; Coraza WAF + OWASP CRS v4 &mdash; Protecting DVWA</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <span id="live-pill" class="pill pill-live">
+          <span class="dot"></span>
+          <span id="live-label">Đang kết nối...</span>
+        </span>
+        <label class="toggle-chip" title="Hiển thị dữ liệu mẫu nếu file audit.log thực tế chưa có sự kiện">
+          <input type="checkbox" id="demo-toggle" />
+          <span>Chế độ Demo mẫu</span>
+        </label>
+        <button id="refresh-btn" class="btn btn-secondary" type="button">Làm mới</button>
+      </div>
+    </header>
+
+    <section class="kpi-grid">
+      <article class="kpi-card">
+        <span class="kpi-label">Tổng sự kiện WAF</span>
+        <strong id="kpi-total" class="kpi-value">0</strong>
+        <span id="kpi-sources" class="kpi-sub">ModSecurity: 0 | Coraza: 0</span>
+      </article>
+      <article class="kpi-card kpi-danger">
+        <span class="kpi-label">Đã chặn (403 Blocked)</span>
+        <strong id="kpi-blocked" class="kpi-value">0</strong>
+        <span id="kpi-block-rate" class="kpi-sub">Tỷ lệ chặn: 0%</span>
+      </article>
+      <article class="kpi-card kpi-warn">
+        <span class="kpi-label">Chỉ phát hiện (DetectionOnly)</span>
+        <strong id="kpi-detected" class="kpi-value">0</strong>
+        <span class="kpi-sub">Cảnh báo không chặn</span>
+      </article>
+      <article class="kpi-card kpi-accent">
+        <span class="kpi-label">Top CRS / Custom Rule</span>
+        <strong id="kpi-top-rule" class="kpi-value">&mdash;</strong>
+        <span id="kpi-top-rule-count" class="kpi-sub">Chưa có kích hoạt</span>
+      </article>
+    </section>
+
+    <section class="charts-grid">
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Phân bố theo 4 nhóm lỗ hổng trọng tâm</h2>
+          <span class="panel-meta">SQLi &bull; XSS &bull; LFI &bull; Command Injection</span>
+        </div>
+        <div id="category-bars" class="bars-list"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Top Rule ID kích hoạt nhiều nhất</h2>
+          <span class="panel-meta">OWASP CRS 930/932/941/942 &amp; Custom 100xxx</span>
+        </div>
+        <div id="top-rules-list" class="rules-tags"></div>
+      </div>
+    </section>
+
+    <nav class="tabs-bar">
+      <button class="tab-btn active" data-tab="logs-tab" type="button">Nhật ký tấn công (Live Logs)</button>
+      <button class="tab-btn" data-tab="benchmark-tab" type="button">So sánh Benchmark (DVWA vs ModSecurity vs Coraza)</button>
+    </nav>
+
+    <section id="logs-tab" class="tab-panel active">
+      <div class="filters-bar">
+        <select id="filter-engine" aria-label="WAF Engine">
+          <option value="all">Tất cả Engine</option>
+          <option value="ModSecurity">ModSecurity</option>
+          <option value="Coraza">Coraza</option>
+        </select>
+
+        <select id="filter-category" aria-label="Nhóm tấn công">
+          <option value="all">Tất cả loại tấn công</option>
+          <option value="SQLi">SQLi</option>
+          <option value="XSS">XSS</option>
+          <option value="LFI">LFI</option>
+          <option value="Command Injection">Command Injection</option>
+          <option value="Other">Other</option>
+        </select>
+
+        <select id="filter-action" aria-label="Hành động">
+          <option value="all">Tất cả trạng thái</option>
+          <option value="BLOCKED">BLOCKED (403)</option>
+          <option value="DETECTED">DETECTED (Log only)</option>
+        </select>
+
+        <input
+          id="filter-search"
+          type="search"
+          placeholder="Tìm theo URI, Rule ID (vd: 942100), hoặc payload..."
+        />
+      </div>
+
+      <div id="demo-banner" class="banner hidden">
+        Đang hiển thị dữ liệu mẫu để xem trước giao diện. Khi chạy Docker và gửi tấn công thật, tắt "Chế độ Demo mẫu" hoặc gửi request qua cổng 8080/8082 để xem log thời gian thực.
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Thời gian</th>
+              <th>Engine</th>
+              <th>Nhóm</th>
+              <th>Trạng thái</th>
+              <th>Score</th>
+              <th>Rule ID</th>
+              <th>URI &amp; Payload trích xuất</th>
+            </tr>
+          </thead>
+          <tbody id="events-tbody"></tbody>
+        </table>
+      </div>
+      <div id="empty-state" class="empty-state hidden">
+        Chưa ghi nhận sự kiện WAF nào trong <code>logs/modsec/audit.log</code> hoặc <code>logs/coraza/audit.log</code>.
+        Hãy chạy <code>python tests/run_waf_benchmark.py</code> hoặc bật <strong>Chế độ Demo mẫu</strong> ở góc trên bên phải.
+      </div>
+    </section>
+
+    <section id="benchmark-tab" class="tab-panel">
+      <div id="benchmark-content" class="panel">
+        <div class="empty-state">
+          Chưa có kết quả benchmark trong <code>reports/latest_benchmark.json</code>.
+          Hãy chạy: <code>python tests/run_waf_benchmark.py</code>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Event Detail Modal -->
+  <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modal-close-bg"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title">Chi tiết sự kiện WAF</h3>
+        <button id="modal-close-btn" class="btn btn-secondary" type="button">Đóng</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
